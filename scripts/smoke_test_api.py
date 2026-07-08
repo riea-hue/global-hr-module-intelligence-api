@@ -3,12 +3,18 @@ import requests
 
 BASE_URL = "http://127.0.0.1:8000"
 
-ALLOWED_DEPARTMENT = "HR Operations"
+ALLOWED_DEPARTMENT = "HR Data Governance"
 DENIED_DEPARTMENT = "Payroll"
 
 ALLOWED_HEADERS = {"X-Department": ALLOWED_DEPARTMENT}
 
 MAX_RESPONSE_MS = 2000
+
+KNOWN_ENTITIES = [
+    "workers",
+    "absence_plans",
+    "applications",
+]
 
 
 def assert_status(response, expected_status, test_name):
@@ -27,231 +33,214 @@ def assert_response_time(start_time, max_ms, test_name):
         )
 
 
-def get_entities_catalog():
-    response = requests.get(
-        f"{BASE_URL}/api/v1/entities",
-        headers=ALLOWED_HEADERS,
+def get_entity_collection(entity, headers=None, params=None):
+    return requests.get(
+        f"{BASE_URL}/entities/{entity}",
+        headers=headers or {},
+        params=params or {},
     )
-    assert_status(response, 200, "Entities catalog discovery")
-    data = response.json()
-
-    if isinstance(data, dict) and "entities" in data:
-        return data["entities"]
-
-    if isinstance(data, list):
-        return data
-
-    raise AssertionError(f"Unexpected entities catalog format: {data}")
-
-
-def normalize_entity_name(entity):
-    if isinstance(entity, str):
-        return entity
-
-    for key in ["entity", "name", "source_table", "table", "entity_name"]:
-        if key in entity:
-            return entity[key]
-
-    raise AssertionError(f"Unable to determine entity name from: {entity}")
-
-
-def discover_accessible_entities():
-    entities = get_entities_catalog()
-    accessible = []
-
-    for entity_item in entities:
-        entity = normalize_entity_name(entity_item)
-
-        response = requests.get(
-            f"{BASE_URL}/api/v1/{entity}?$top=1",
-            headers=ALLOWED_HEADERS,
-        )
-
-        if response.status_code == 200:
-            accessible.append(entity)
-
-    if not accessible:
-        raise AssertionError(
-            f"No accessible entities found for department: {ALLOWED_DEPARTMENT}"
-        )
-
-    return accessible
-
-
-def discover_denied_case(accessible_entities):
-    entities = get_entities_catalog()
-
-    for entity_item in entities:
-        entity = normalize_entity_name(entity_item)
-
-        if entity in accessible_entities:
-            continue
-
-        response = requests.get(
-            f"{BASE_URL}/api/v1/{entity}?$top=1",
-            headers={"X-Department": DENIED_DEPARTMENT},
-        )
-
-        if response.status_code == 403:
-            return entity
-
-    fallback_cases = [
-        ("applications", "Payroll"),
-        ("payroll_results", "Talent Acquisition"),
-        ("benefit_enrollments", "Talent Acquisition"),
-    ]
-
-    for entity, department in fallback_cases:
-        response = requests.get(
-            f"{BASE_URL}/api/v1/{entity}?$top=1",
-            headers={"X-Department": department},
-        )
-
-        if response.status_code == 403:
-            return entity, department
-
-    raise AssertionError("No valid denied RBAC case found.")
 
 
 def test_health():
     start = time.time()
-    response = requests.get(f"{BASE_URL}/")
+    response = requests.get(f"{BASE_URL}/health")
     assert_status(response, 200, "Health check")
     assert_response_time(start, 1000, "Health check")
 
 
-def test_metadata():
-    start = time.time()
-    response = requests.get(f"{BASE_URL}/api/v1/$metadata", headers=ALLOWED_HEADERS)
-    assert_status(response, 200, "Metadata endpoint")
-    assert_response_time(start, 1500, "Metadata endpoint")
-
-
-def test_entities_catalog():
-    start = time.time()
-    entities = get_entities_catalog()
-
-    if not entities:
-        raise AssertionError("Entities catalog is empty.")
-
-    assert_response_time(start, 1500, "Entities catalog")
-
-
-def test_entity_allowed_access(accessible_entities):
-    for entity in accessible_entities:
-        start = time.time()
-        response = requests.get(
-            f"{BASE_URL}/api/v1/{entity}?$top=1",
-            headers=ALLOWED_HEADERS,
-        )
-
-        assert_status(response, 200, f"Allowed RBAC access for {entity}")
-        assert_response_time(
-            start, MAX_RESPONSE_MS, f"Allowed RBAC access for {entity}"
-        )
-
-
-def test_entity_denied_access(accessible_entities):
-    denied_case = discover_denied_case(accessible_entities)
-
-    if isinstance(denied_case, tuple):
-        entity, department = denied_case
-    else:
-        entity = denied_case
-        department = DENIED_DEPARTMENT
-
-    response = requests.get(
-        f"{BASE_URL}/api/v1/{entity}?$top=1",
-        headers={"X-Department": department},
+def test_missing_department_header():
+    response = get_entity_collection(
+        "absence_plans",
+        params={"$top": 1},
     )
-
-    if response.status_code != 403:
-        raise AssertionError(
-            f"Denied RBAC access for {entity} failed | "
-            f"Department: {department} | Expected 403, got {response.status_code} | "
-            f"{response.text}"
-        )
-
-
-def test_missing_department_header(accessible_entities):
-    for entity in accessible_entities:
-        response = requests.get(f"{BASE_URL}/api/v1/{entity}?$top=1")
-
-        if response.status_code not in [401, 403]:
-            raise AssertionError(
-                f"Missing header test for {entity} failed | "
-                f"Expected 401/403, got {response.status_code} | {response.text}"
-            )
-
-
-def test_odata_select(accessible_entities):
-    entity = accessible_entities[0]
-
-    response = requests.get(
-        f"{BASE_URL}/api/v1/{entity}?$top=1",
-        headers=ALLOWED_HEADERS,
-    )
-    assert_status(response, 200, f"OData base check for {entity}")
 
     data = response.json()
 
-    if isinstance(data, dict) and "value" in data and data["value"]:
-        first_record = data["value"][0]
-    elif isinstance(data, list) and data:
-        first_record = data[0]
-    else:
-        return
+    if response.status_code == 200 and data.get("success") is not False:
+        raise AssertionError(
+            f"Missing department header failed | Expected access error, got {response.text}"
+        )
 
-    first_column = list(first_record.keys())[0]
+    if data.get("error") != "Missing required header: X-Department":
+        raise AssertionError(
+            f"Unexpected missing header error | {response.text}"
+        )
 
-    response = requests.get(
-        f"{BASE_URL}/api/v1/{entity}?$select={first_column}&$top=1",
-        headers=ALLOWED_HEADERS,
+
+def test_allowed_access():
+    response = get_entity_collection(
+        "absence_plans",
+        headers={"X-Department": "HR Data Governance"},
+        params={"$top": 3, "$count": "true"},
     )
 
-    assert_status(response, 200, f"OData $select for {entity}")
+    assert_status(response, 200, "Allowed RBAC access")
+
+    data = response.json()
+
+    if data.get("success") is not True:
+        raise AssertionError(f"Allowed access returned unsuccessful payload | {data}")
+
+    if data.get("count") != 3:
+        raise AssertionError(f"Expected count 3, got {data.get('count')} | {data}")
+
+    if data.get("total_count") != 3:
+        raise AssertionError(
+            f"Expected total_count 3, got {data.get('total_count')} | {data}"
+        )
 
 
-def test_odata_top_count(accessible_entities):
-    entity = accessible_entities[0]
-
-    response = requests.get(
-        f"{BASE_URL}/api/v1/{entity}?$top=5&$count=true",
-        headers=ALLOWED_HEADERS,
+def test_denied_access():
+    response = get_entity_collection(
+        "applications",
+        headers={"X-Department": "Payroll"},
+        params={"$top": 1},
     )
 
-    assert_status(response, 200, f"OData $top and $count for {entity}")
+    data = response.json()
+
+    if response.status_code == 200 and data.get("success") is not False:
+        raise AssertionError(
+            f"Denied RBAC access failed | Expected access error, got {response.text}"
+        )
+
+    if data.get("error") != "Access denied.":
+        raise AssertionError(f"Unexpected denied access error | {response.text}")
+
+
+def test_odata_select():
+    response = get_entity_collection(
+        "absence_plans",
+        headers={"X-Department": "HR Data Governance"},
+        params={
+            "$select": "absence_plan_id,absence_plan_name,country",
+            "$top": 2,
+        },
+    )
+
+    assert_status(response, 200, "OData select")
+
+    data = response.json()
+    rows = data.get("data", [])
+
+    if len(rows) != 2:
+        raise AssertionError(f"Expected 2 rows, got {len(rows)} | {data}")
+
+    expected_columns = {"absence_plan_id", "absence_plan_name", "country"}
+
+    for row in rows:
+        if set(row.keys()) != expected_columns:
+            raise AssertionError(
+                f"OData select returned unexpected columns | "
+                f"Expected {expected_columns}, got {set(row.keys())}"
+            )
+
+
+def test_odata_filter():
+    response = get_entity_collection(
+        "absence_plans",
+        headers={"X-Department": "HR Data Governance"},
+        params={
+            "$filter": "country eq 'Australia'",
+            "$count": "true",
+        },
+    )
+
+    assert_status(response, 200, "OData filter")
+
+    data = response.json()
+    rows = data.get("data", [])
+
+    if not rows:
+        raise AssertionError(f"Expected filtered rows, got empty data | {data}")
+
+    for row in rows:
+        if row.get("country") != "Australia":
+            raise AssertionError(f"Filter failed | Unexpected row: {row}")
+
+
+def test_odata_orderby_desc():
+    response = get_entity_collection(
+        "absence_plans",
+        headers={"X-Department": "HR Data Governance"},
+        params={
+            "$orderby": "absence_plan_id desc",
+            "$top": 3,
+        },
+    )
+
+    assert_status(response, 200, "OData orderby desc")
+
+    data = response.json()
+    rows = data.get("data", [])
+    ids = [row["absence_plan_id"] for row in rows]
+
+    if ids != sorted(ids, reverse=True):
+        raise AssertionError(f"Orderby desc failed | IDs: {ids}")
+
+
+def test_odata_skip_top():
+    response = get_entity_collection(
+        "absence_plans",
+        headers={"X-Department": "HR Data Governance"},
+        params={
+            "$skip": 1,
+            "$top": 2,
+            "$count": "true",
+        },
+    )
+
+    assert_status(response, 200, "OData skip/top")
+
+    data = response.json()
+    rows = data.get("data", [])
+
+    if len(rows) != 2:
+        raise AssertionError(f"Expected 2 rows after skip/top, got {len(rows)} | {data}")
+
+    if rows[0].get("absence_plan_id") != "AP00002":
+        raise AssertionError(f"Expected first row AP00002 after skip, got {rows[0]}")
+
+
+def test_cross_domain_applications():
+    response = get_entity_collection(
+        "applications",
+        headers={"X-Department": "Talent Acquisition"},
+        params={
+            "$select": "application_id,application_status,application_stage",
+            "$top": 2,
+            "$count": "true",
+        },
+    )
+
+    assert_status(response, 200, "Applications cross-domain test")
+
+    data = response.json()
+
+    if data.get("success") is not True:
+        raise AssertionError(f"Applications test failed | {data}")
+
+    if data.get("entity") != "applications":
+        raise AssertionError(f"Expected applications entity, got {data.get('entity')}")
+
+    if data.get("count") != 2:
+        raise AssertionError(f"Expected count 2, got {data.get('count')}")
 
 
 def run_all():
-    print("Global HR Intelligence API - Metadata-Driven Smoke Test Suite")
+    print("Global HR Intelligence API - Smoke Test Suite")
     print("=" * 70)
 
-    accessible_entities = discover_accessible_entities()
-
-    print(
-        f"Discovered {len(accessible_entities)} accessible entities "
-        f"for department: {ALLOWED_DEPARTMENT}"
-    )
-
     tests = [
-        ("test_health", lambda: test_health()),
-        ("test_metadata", lambda: test_metadata()),
-        ("test_entities_catalog", lambda: test_entities_catalog()),
-        (
-            "test_entity_allowed_access",
-            lambda: test_entity_allowed_access(accessible_entities),
-        ),
-        (
-            "test_entity_denied_access",
-            lambda: test_entity_denied_access(accessible_entities),
-        ),
-        (
-            "test_missing_department_header",
-            lambda: test_missing_department_header(accessible_entities),
-        ),
-        ("test_odata_select", lambda: test_odata_select(accessible_entities)),
-        ("test_odata_top_count", lambda: test_odata_top_count(accessible_entities)),
+        ("test_health", test_health),
+        ("test_missing_department_header", test_missing_department_header),
+        ("test_allowed_access", test_allowed_access),
+        ("test_denied_access", test_denied_access),
+        ("test_odata_select", test_odata_select),
+        ("test_odata_filter", test_odata_filter),
+        ("test_odata_orderby_desc", test_odata_orderby_desc),
+        ("test_odata_skip_top", test_odata_skip_top),
+        ("test_cross_domain_applications", test_cross_domain_applications),
     ]
 
     passed = 0
