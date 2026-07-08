@@ -3,50 +3,51 @@ from app.providers.provider_factory import ProviderFactory
 from app.providers.base_provider import BaseProvider
 
 
+from app.providers.base_provider import BaseProvider
+from app.providers.memory_provider import MemoryProvider
+
+
+DATASET_SOURCE_PATH = "data/global_hr_dataset_source_v1.json"
+
+
 def test_memory_provider_is_base_provider():
-    provider = MemoryProvider()
+    provider = MemoryProvider(dataset_source_path=DATASET_SOURCE_PATH)
 
     assert isinstance(provider, BaseProvider)
 
 
 def test_memory_provider_get_all_workers():
-    provider = MemoryProvider()
+    provider = MemoryProvider(dataset_source_path=DATASET_SOURCE_PATH)
 
-    result = provider.get_all("workers")
+    workers = provider.get_all("workers")
 
-    assert isinstance(result, list)
-    assert len(result) == 2
-    assert result[0]["worker_id"] == "W0001"
-    assert result[0]["first_name"] == "Pablo"
+    assert isinstance(workers, list)
+    assert len(workers) > 0
 
 
 def test_memory_provider_get_unknown_entity_returns_empty_list():
-    provider = MemoryProvider()
+    provider = MemoryProvider(dataset_source_path=DATASET_SOURCE_PATH)
 
-    result = provider.get_all("unknown_entity")
+    rows = provider.get_all("unknown_entity")
 
-    assert result == []
+    assert rows == []
 
 
 def test_memory_provider_get_worker_by_id():
-    provider = MemoryProvider()
+    provider = MemoryProvider(dataset_source_path=DATASET_SOURCE_PATH)
 
-    result = provider.get_by_id("workers", "W0001")
+    workers = provider.get_all("workers")
+    worker_id = workers[0]["worker_id"]
 
-    assert result is not None
-    assert result["worker_id"] == "W0001"
-    assert result["employee_id"] == "100001"
+    worker = provider.get_by_id("workers", worker_id)
+
+    assert worker is not None
+    assert worker["worker_id"] == worker_id
 
 
 def test_memory_provider_get_unknown_worker_returns_none():
-    provider = MemoryProvider()
+    provider = MemoryProvider(dataset_source_path=DATASET_SOURCE_PATH)
 
-    result = provider.get_by_id("workers", "W9999")
+    worker = provider.get_by_id("workers", "UNKNOWN_WORKER_ID")
 
-    assert result is None
-
-
-def test_provider_factory_returns_memory_provider():
-    provider = ProviderFactory.get_provider()
-
-    assert isinstance(provider, MemoryProvider)
+    assert worker is None

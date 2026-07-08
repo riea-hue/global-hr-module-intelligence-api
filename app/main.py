@@ -9,6 +9,7 @@
 
 from fastapi import FastAPI
 
+from app.api.routers.ai import router as ai_router
 from app.api.routers.system import router as system_router
 from app.core.exceptions import register_exception_handlers
 from app.core.middleware import request_logger
@@ -29,6 +30,7 @@ register_exception_handlers(app)
 
 app.include_router(system_router)
 app.include_router(metadata_router)
+app.include_router(ai_router)
 app.include_router(dynamic_router)
 
 

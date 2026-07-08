@@ -62,9 +62,7 @@ def test_missing_department_header():
         )
 
     if data.get("error") != "Missing required header: X-Department":
-        raise AssertionError(
-            f"Unexpected missing header error | {response.text}"
-        )
+        raise AssertionError(f"Unexpected missing header error | {response.text}")
 
 
 def test_allowed_access():
@@ -196,7 +194,9 @@ def test_odata_skip_top():
     rows = data.get("data", [])
 
     if len(rows) != 2:
-        raise AssertionError(f"Expected 2 rows after skip/top, got {len(rows)} | {data}")
+        raise AssertionError(
+            f"Expected 2 rows after skip/top, got {len(rows)} | {data}"
+        )
 
     if rows[0].get("absence_plan_id") != "AP00002":
         raise AssertionError(f"Expected first row AP00002 after skip, got {rows[0]}")
