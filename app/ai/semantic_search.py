@@ -1,8 +1,9 @@
-from app.core.services import entity_registry
-
-
 class SemanticSearch:
-    def __init__(self, registry=entity_registry):
+    def __init__(self, registry=None):
+        if registry is None:
+            from app.metadata.entity_registry import EntityRegistry
+
+            registry = EntityRegistry()
         self.registry = registry
 
     def search_entities(self, query: str) -> list[dict]:

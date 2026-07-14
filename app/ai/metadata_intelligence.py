@@ -1,10 +1,11 @@
-from app.core.services import entity_registry
-from app.core.settings import settings
-
-
 class MetadataIntelligence:
-    def __init__(self, registry=entity_registry):
+    def __init__(self, registry=None, provider_name: str = "memory"):
+        if registry is None:
+            from app.metadata.entity_registry import EntityRegistry
+
+            registry = EntityRegistry()
         self.registry = registry
+        self.provider_name = provider_name
 
     def _get_entity(self, entity_name: str) -> dict:
         entity = self.registry.get(entity_name)
@@ -61,8 +62,8 @@ class MetadataIntelligence:
                 ),
             },
             "recommended_api_usage": {
-                "collection": f"/entities/{entity_name}",
-                "detail": f"/entities/{entity_name}/{{{entity.get('primary_key_source_column')}}}",
+                "collection": f"/api/v1/{entity_name}",
+                "detail": f"/api/v1/{entity_name}/{{{entity.get('primary_key_source_column')}}}",
                 "query_options": [
                     "$select",
                     "$filter",
@@ -133,7 +134,7 @@ class MetadataIntelligence:
         return None
 
     def _provider_label(self) -> str:
-        if settings.PROVIDER.lower() == "dataverse":
+        if self.provider_name.lower() == "dataverse":
             return "DataverseProvider"
 
         return "MemoryProvider"

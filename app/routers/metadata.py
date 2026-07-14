@@ -1,26 +1,19 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends
 
-from app.metadata.metadata_loader import MetadataLoader
-
-from app.metadata.entity_registry import EntityRegistry
+from app.api.dependencies import get_metadata_registry
+from app.core.errors import EntityNotFoundError
 
 
 router = APIRouter(prefix="/metadata", tags=["Metadata"])
 
-loader = MetadataLoader()
-
-registry = EntityRegistry(loader)
-
 
 @router.get("")
-def get_metadata_summary():
-    return loader.get_summary()
+def get_metadata_summary(registry=Depends(get_metadata_registry)):
+    return registry.loader.get_summary()
 
 
 @router.get("/entities")
-def get_entities():
-    entities = loader.get_entities()
-
+def get_entities(registry=Depends(get_metadata_registry)):
     return [
         {
             "source_table": entity.get("source_table"),
@@ -31,38 +24,36 @@ def get_entities():
             "column_count": entity.get("column_count"),
             "row_count": entity.get("row_count"),
         }
-        for entity in entities
+        for entity in registry.loader.get_entities()
     ]
 
 
 @router.get("/entities/{entity_name}")
-def get_entity(entity_name: str):
-    entity = loader.get_entity(entity_name)
-
+def get_entity(entity_name: str, registry=Depends(get_metadata_registry)):
+    entity = registry.get(entity_name)
     if not entity:
-        raise HTTPException(status_code=404, detail=f"Entity not found: {entity_name}")
-
+        raise EntityNotFoundError("The requested entity was not found.")
     return {
         "entity": entity,
-        "relationships": loader.get_relationships_for_entity(entity_name),
+        "relationships": registry.get_relationships(entity_name),
     }
 
 
 @router.get("/domains")
-def get_domains():
-    return loader.get_domains()
+def get_domains(registry=Depends(get_metadata_registry)):
+    return registry.loader.get_domains()
 
 
 @router.get("/entity-names")
-def get_entity_names():
-    return loader.get_entity_names()
+def get_entity_names(registry=Depends(get_metadata_registry)):
+    return registry.list_entities()
 
 
 @router.get("/registry/{entity_name}")
-def describe_entity_from_registry(entity_name: str):
+def describe_entity_from_registry(
+    entity_name: str, registry=Depends(get_metadata_registry)
+):
     entity = registry.describe(entity_name)
-
     if not entity:
-        raise HTTPException(status_code=404, detail=f"Entity not found: {entity_name}")
-
+        raise EntityNotFoundError("The requested entity was not found.")
     return entity

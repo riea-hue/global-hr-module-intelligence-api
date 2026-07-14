@@ -1,6 +1,10 @@
-from app.models.api_response import QueryMetadataResponse, StandardSuccessResponse
-from app.models.entity_response import EntityCollectionResponse, EntityDetailResponse
-from app.models.error_response import ErrorResponse
+from app.models.api_response import StandardSuccessResponse
+from app.schemas import (
+    EntityCollectionResponse,
+    EntityDetailResponse,
+    ErrorResponse,
+    QueryMetadataResponse,
+)
 
 __all__ = [
     "ErrorResponse",

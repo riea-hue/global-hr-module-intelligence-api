@@ -2,18 +2,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.schemas.entities import QueryMetadataResponse
+
+__all__ = ["QueryMetadataResponse", "StandardSuccessResponse"]
+
 
 class StandardSuccessResponse(BaseModel):
     success: Literal[True] = True
     message: str
     data: Any | None = None
     metadata: dict[str, Any] | None = None
-
-
-class QueryMetadataResponse(BaseModel):
-    select: str | None = None
-    filter: str | None = None
-    orderby: str | None = None
-    top: int | None = None
-    skip: int | None = None
-    count: bool = False

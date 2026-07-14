@@ -1,122 +1,139 @@
 from fastapi import APIRouter, Depends, Query
 
-from app.core.services import entity_registry
-from app.models import (
-    EntityCollectionResponse,
-    EntityDetailResponse,
-    QueryMetadataResponse,
+from app.api.dependencies import (
+    get_authorization_policy,
+    get_entity_query_service,
 )
-from app.query import QueryEngine, QueryParams
-from app.providers.provider_factory import ProviderFactory
+from app.schemas import EntityCollectionResponse, EntityDetailResponse, ErrorResponse
 from app.security import department_access_dependency
+from app.services.entity_query_service import CollectionQuery
+
+
+ERROR_RESPONSES = {
+    400: {"model": ErrorResponse},
+    401: {"model": ErrorResponse},
+    403: {"model": ErrorResponse},
+    404: {"model": ErrorResponse},
+    500: {"model": ErrorResponse},
+    502: {"model": ErrorResponse},
+}
 
 
 class DynamicRouterGenerator:
-    def __init__(self):
-        self.provider = ProviderFactory.get_provider()
-        self.query_engine = QueryEngine()
+    """Generate transport declarations only; all orchestration lives in services."""
 
-        self.router = APIRouter(
-            prefix="/entities",
-            tags=["Entities"],
-        )
-
+    def __init__(
+        self,
+        registry,
+        *,
+        prefix: str = "/api/v1",
+        include_in_schema: bool = True,
+        deprecated: bool = False,
+        entity_names: list[str] | None = None,
+    ):
+        self.registry = registry
+        self.router = APIRouter(prefix=prefix, tags=["Entities"])
+        self.include_in_schema = include_in_schema
+        self.deprecated = deprecated
+        self.entity_names = entity_names or registry.list_entities()
         self.generate()
 
     def generate(self):
-        for entity_name in entity_registry.list_entities():
+        for entity_name in self.entity_names:
             self.router.add_api_route(
                 path=f"/{entity_name}",
                 endpoint=self.build_collection_endpoint(entity_name),
                 methods=["GET"],
-                name=f"get_{entity_name}",
+                name=f"get_{entity_name}{'_legacy' if self.deprecated else ''}",
+                response_model=EntityCollectionResponse,
+                responses=ERROR_RESPONSES,
+                include_in_schema=self.include_in_schema,
+                deprecated=self.deprecated,
             )
-
             self.router.add_api_route(
                 path=f"/{entity_name}/{{entity_id}}",
                 endpoint=self.build_detail_endpoint(entity_name),
                 methods=["GET"],
-                name=f"get_{entity_name}_by_id",
+                name=f"get_{entity_name}_by_id{'_legacy' if self.deprecated else ''}",
+                response_model=EntityDetailResponse,
+                responses=ERROR_RESPONSES,
+                include_in_schema=self.include_in_schema,
+                deprecated=self.deprecated,
             )
 
-    def build_collection_endpoint(self, entity_name: str):
+    @staticmethod
+    def build_collection_endpoint(entity_name: str):
         def endpoint(
             select_: str | None = Query(None, alias="$select"),
             filter_: str | None = Query(None, alias="$filter"),
             orderby: str | None = Query(None, alias="$orderby"),
-            top: int | None = Query(None, alias="$top"),
-            skip: int | None = Query(None, alias="$skip"),
-            count: bool | None = Query(False, alias="$count"),
-            access_context: dict = Depends(department_access_dependency(entity_name)),
+            top: int | None = Query(None, alias="$top", ge=0),
+            skip: int | None = Query(None, alias="$skip", ge=0),
+            count: bool = Query(False, alias="$count"),
+            access_context=Depends(department_access_dependency(entity_name)),
+            service=Depends(get_entity_query_service),
+            policy=Depends(get_authorization_policy),
         ):
-            metadata = entity_registry.describe(entity_name)
-            rows = self.provider.get_all(entity_name)
-            print(f"[DEBUG] entity={entity_name}, rows={len(rows)}")
-
-            query = QueryParams(
-                select=select_,
-                filter=filter_,
-                orderby=orderby,
-                top=top,
-                skip=skip,
-                count=bool(count),
-            )
-            result = self.query_engine.execute(rows, query)
-
-            response = EntityCollectionResponse(
-                entity=entity_name,
-                provider=self.provider.__class__.__name__,
-                count=result.count,
-                total_count=result.total_count,
-                query=QueryMetadataResponse(
+            result = service.collection(
+                entity_name,
+                CollectionQuery(
                     select=select_,
                     filter=filter_,
                     orderby=orderby,
                     top=top,
                     skip=skip,
-                    count=bool(count),
+                    include_total_count=count,
                 ),
-                data=result.rows,
-                metadata=metadata,
-                message="Dynamic collection endpoint generated from metadata.",
+            )
+            rows = policy.apply_field_security(
+                access_context, entity_name, result.rows
+            )
+            return EntityCollectionResponse(
+                entity=result.entity,
+                provider=result.provider,
+                count=len(rows),
+                total_count=result.total_count,
+                query={
+                    "select": select_,
+                    "filter": filter_,
+                    "orderby": orderby,
+                    "top": top,
+                    "skip": skip,
+                    "count": count,
+                },
+                data=rows,
+                metadata=result.metadata,
             )
 
-            return response.model_dump()
-
         return endpoint
 
-    def build_detail_endpoint(self, entity_name: str):
+    @staticmethod
+    def build_detail_endpoint(entity_name: str):
         def endpoint(
             entity_id: str,
-            access_context: dict = Depends(department_access_dependency(entity_name)),
+            access_context=Depends(department_access_dependency(entity_name)),
+            service=Depends(get_entity_query_service),
+            policy=Depends(get_authorization_policy),
         ):
-            metadata = entity_registry.describe(entity_name)
-            row = self.provider.get_by_id(entity_name, entity_id)
-
-            if row is None:
-                return EntityDetailResponse(
-                    success=False,
-                    entity=entity_name,
-                    entity_id=entity_id,
-                    found=False,
-                    provider=self.provider.__class__.__name__,
-                    data=None,
-                    metadata=metadata,
-                    message="Record not found.",
-                ).model_dump()
-
+            result = service.detail(entity_name, entity_id)
+            row = policy.apply_field_security(
+                access_context, entity_name, [result.row]
+            )[0]
             return EntityDetailResponse(
-                success=True,
-                entity=entity_name,
-                entity_id=entity_id,
-                found=True,
-                provider=self.provider.__class__.__name__,
+                entity=result.entity,
+                entity_id=result.entity_id,
+                provider=result.provider,
                 data=row,
-                metadata=metadata,
-                message="Dynamic detail endpoint generated from metadata.",
-            ).model_dump()
+                metadata=result.metadata,
+            )
 
         return endpoint
 
 
-dynamic_router = DynamicRouterGenerator().router
+def build_entity_router(registry, *, legacy: bool = False) -> APIRouter:
+    return DynamicRouterGenerator(
+        registry,
+        prefix="/entities" if legacy else "/api/v1",
+        include_in_schema=not legacy,
+        deprecated=legacy,
+    ).router

@@ -94,9 +94,9 @@ def validate_imports(entity_name: str) -> None:
     importlib.import_module(model_module)
     router = importlib.import_module(router_module)
 
-    if not hasattr(router, "router"):
+    if not hasattr(router, "build_router"):
         raise AttributeError(
-            f"Generated router module '{router_module}' does not expose a router object."
+            f"Generated router module '{router_module}' does not expose build_router()."
         )
 
 

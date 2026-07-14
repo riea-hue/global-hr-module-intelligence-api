@@ -16,7 +16,8 @@ def test_missing_department_header():
     data = response.json()
 
     assert data["success"] is False
-    assert data["error"] == "Missing required header: X-Department"
+    assert data["error"]["code"] == "AUTHENTICATION_REQUIRED"
+    assert data["error"]["message"] == "Missing required header: X-Department"
 
 
 def test_absence_plans_allowed_access():
@@ -32,6 +33,16 @@ def test_absence_plans_allowed_access():
     assert data["entity"] == "absence_plans"
     assert data["count"] == 3
     assert data["total_count"] == 3
+
+
+def test_total_count_is_null_without_count_request():
+    response = client.get(
+        "/api/v1/absence_plans?$top=1",
+        headers={"X-Department": "HR Data Governance"},
+    )
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert response.json()["total_count"] is None
 
 
 def test_odata_select():

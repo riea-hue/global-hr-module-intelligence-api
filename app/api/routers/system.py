@@ -1,13 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.core.settings import settings
+from app.api.dependencies import get_settings
 
 
 router = APIRouter(tags=["System"])
 
 
 @router.get("/health")
-def health():
+def health(settings=Depends(get_settings)):
     return {
         "status": "healthy",
         "application": settings.APP_NAME,
@@ -17,7 +17,5 @@ def health():
 
 
 @router.get("/version")
-def version():
-    return {
-        "version": settings.VERSION,
-    }
+def version(settings=Depends(get_settings)):
+    return {"version": settings.VERSION}

@@ -1,9 +1,3 @@
-from typing import Any, Literal
+from app.schemas.errors import ErrorResponse
 
-from pydantic import BaseModel
-
-
-class ErrorResponse(BaseModel):
-    success: Literal[False] = False
-    error: str
-    details: dict[str, Any] | None = None
+__all__ = ["ErrorResponse"]

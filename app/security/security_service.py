@@ -1,8 +1,5 @@
-from app.core.services import entity_registry
-
-
 class SecurityService:
-    def __init__(self, registry=entity_registry):
+    def __init__(self, registry):
         self.registry = registry
 
     def get_entity_domain(self, entity_name: str) -> str | None:

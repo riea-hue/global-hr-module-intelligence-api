@@ -1,57 +1,53 @@
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.settings import settings
-from app.security.security_service import SecurityService
-
-
-security_service = SecurityService()
+from app.security.models import UserContext
 
 
-def require_department_access(
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def require_entity_access(
     entity_name: str,
-    x_department: str | None = Header(default=None, alias="X-Department"),
-) -> dict:
-    if not settings.SECURITY_ENABLED:
-        return {
-            "department": x_department or settings.DEFAULT_DEPARTMENT,
-            "entity": entity_name,
-            "authorized": True,
-            "security_enabled": False,
-        }
-
-    if not x_department:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "error": "Missing required header: X-Department",
-                "details": {"entity": entity_name},
-            },
+    request: Request,
+    authorization: str | None,
+    x_department: str | None,
+):
+    container = request.app.state.container
+    if not container.settings.SECURITY_ENABLED:
+        return UserContext(
+            subject_id="security-disabled",
+            tenant_id=None,
+            client_id=None,
+            roles=frozenset({"HRIS_ADMIN"}),
+            permissions=frozenset({"hr.read", "hr.sensitive.read"}),
+            departments=frozenset(),
+            countries=frozenset(),
+            organizations=frozenset(),
+            authentication_type="security-disabled",
         )
 
-    if not security_service.can_access_entity(x_department, entity_name):
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "Access denied.",
-                "details": {
-                    "department": x_department,
-                    "entity": entity_name,
-                },
-            },
-        )
-
-    return {
-        "department": x_department,
-        "entity": entity_name,
-        "authorized": True,
-        "security_enabled": True,
-    }
+    # Never fall back to the demo header after a bearer token is presented.
+    if authorization:
+        context = container.authentication.authenticate_bearer(authorization)
+    else:
+        context = container.authentication.authenticate_demo(x_department)
+    container.authorization.authorize_read(context, entity_name)
+    request.state.user_context = context
+    return context
 
 
 def department_access_dependency(entity_name: str):
     def dependency(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
         x_department: str | None = Header(default=None, alias="X-Department"),
-    ) -> dict:
-        return require_department_access(entity_name, x_department)
+    ):
+        authorization = (
+            f"Bearer {credentials.credentials}" if credentials else None
+        )
+        return require_entity_access(
+            entity_name, request, authorization, x_department
+        )
 
     return dependency

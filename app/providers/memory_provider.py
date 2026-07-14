@@ -5,16 +5,27 @@ from pathlib import Path
 from typing import Any
 
 from app.providers.base_provider import BaseProvider
+from app.providers.contracts import (
+    CollectionRequest,
+    CollectionResult,
+    DetailRequest,
+    DetailResult,
+    ProviderConfigurationError,
+)
 
 
 class MemoryProvider(BaseProvider):
+    name = "memory"
+
     def __init__(self, dataset_source_path: str):
         self.dataset_source_path = Path(dataset_source_path)
         self.data = self.load_from_dataset_source()
 
     def load_from_dataset_source(self) -> dict[str, list[dict[str, Any]]]:
         if not self.dataset_source_path.exists():
-            return {}
+            raise ProviderConfigurationError(
+                "The configured dataset source is unavailable."
+            )
 
         with self.dataset_source_path.open("r", encoding="utf-8") as file:
             payload = json.load(file)
@@ -28,15 +39,20 @@ class MemoryProvider(BaseProvider):
 
         return data
 
-    def get_all(self, entity_name: str):
-        return [dict(row) for row in self.data.get(entity_name, [])]
+    def get_collection(self, request: CollectionRequest) -> CollectionResult:
+        records = [dict(row) for row in self.data.get(request.entity_name, [])]
+        return CollectionResult(records=records)
 
-    def get_by_id(self, entity_name: str, entity_id: str):
-        rows = self.get_all(entity_name)
+    def get_detail(self, request: DetailRequest) -> DetailResult:
+        rows = self.get_collection(CollectionRequest(request.entity_name)).records
 
         for row in rows:
-            for key, value in row.items():
-                if (key == "id" or key.endswith("_id")) and str(value) == entity_id:
-                    return dict(row)
+            keys = [request.primary_key]
+            if request.primary_key == "id":
+                keys.extend(
+                    key for key in row if key == "id" or key.endswith("_id")
+                )
+            if any(str(row.get(key)) == request.entity_id for key in keys):
+                return DetailResult(record=dict(row))
 
-        return None
+        return DetailResult(record=None)

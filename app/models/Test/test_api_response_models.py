@@ -7,7 +7,9 @@ from app.models import (
     ErrorResponse,
     QueryMetadataResponse,
 )
-from app.generators.router_generator import DynamicRouterGenerator
+from app.core.settings import Settings
+from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 def test_collection_response_model_validates_expected_payload():
@@ -44,12 +46,16 @@ def test_detail_response_model_validates_expected_payload():
 
 def test_error_response_model_validates_expected_payload():
     response = ErrorResponse(
-        error="Access denied.",
-        details={"entity": "workers"},
+        error={
+            "code": "ACCESS_DENIED",
+            "message": "Access denied.",
+            "details": [{"entity": "workers"}],
+        },
+        metadata={"request_id": "test-request"},
     )
 
     assert response.success is False
-    assert response.details["entity"] == "workers"
+    assert response.error.details[0]["entity"] == "workers"
 
 
 def test_missing_required_fields_fail_validation():
@@ -63,19 +69,10 @@ def test_missing_required_fields_fail_validation():
         )
 
 
-def test_dynamic_router_collection_returns_success_true(monkeypatch):
-    monkeypatch.setattr("app.core.settings.settings.SECURITY_ENABLED", False)
-    endpoint = DynamicRouterGenerator().build_collection_endpoint("workers")
-
-    response = endpoint(
-        select_=None,
-        filter_=None,
-        orderby=None,
-        top=None,
-        skip=None,
-        count=False,
-        access_context={"authorized": True},
+def test_dynamic_router_collection_returns_success_true():
+    response = TestClient(create_app(Settings(SECURITY_ENABLED=False))).get(
+        "/api/v1/workers?$top=1"
     )
-
-    assert response["success"] is True
-    assert response["entity"] == "workers"
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert response.json()["entity"] == "workers"
